@@ -62,6 +62,18 @@ def get_opencti_config():
 
 
 @lru_cache(maxsize=1)
+def get_abuseipdb_config():
+    from .models import ThreatIntelAbuseIPDBConfig
+
+    config = ThreatIntelAbuseIPDBConfig.get_current()
+    return {
+        "enabled": config.enabled,
+        "api_key": config.api_key,
+        "proxy": config.proxy,
+    }
+
+
+@lru_cache(maxsize=1)
 def get_splunk_config():
     from .models import SiemSplunkConfig
 
@@ -144,6 +156,8 @@ def invalidate(group=None):
         get_otx_config.cache_clear()
     if group in {None, "threat_intel", "opencti"}:
         get_opencti_config.cache_clear()
+    if group in {None, "threat_intel", "abuseipdb"}:
+        get_abuseipdb_config.cache_clear()
     if group in {None, "siem", "splunk"}:
         get_splunk_config.cache_clear()
     if group in {None, "siem", "elk"}:

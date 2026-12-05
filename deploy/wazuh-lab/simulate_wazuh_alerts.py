@@ -9,6 +9,7 @@ Usage:
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 import urllib.request
@@ -23,12 +24,16 @@ def load_scenarios():
     with open(BENCHMARK_FILE, "r", encoding="utf-8") as f:
         return json.load(f)
 
-def send_alert(url, alert_data):
+def send_alert(url, alert_data, webhook_secret):
     payload = json.dumps(alert_data).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=payload,
-        headers={"Content-Type": "application/json", "User-Agent": "ASP-Wazuh-Simulator/1.0"},
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "ASP-Wazuh-Simulator/1.0",
+            "X-Webhook-Secret": webhook_secret,
+        },
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
@@ -60,6 +65,10 @@ def main():
         print()
         return
 
+    webhook_secret = os.environ.get("WEBHOOK_SHARED_SECRET", "").strip()
+    if not webhook_secret:
+        parser.error("Set WEBHOOK_SHARED_SECRET in the environment before sending alerts.")
+
     targets = []
     if args.scenario and args.scenario.lower() != "all":
         found = [sc for sc in scenarios if sc["id"] == args.scenario]
@@ -74,7 +83,7 @@ def main():
     success_count = 0
     for sc in targets:
         print(f"-> Sending [{sc['id']}]: {sc['name']} ... ", end="", flush=True)
-        status, response = send_alert(args.url, sc["wazuh_alert"])
+        status, response = send_alert(args.url, sc["wazuh_alert"], webhook_secret)
         if status in (200, 201):
             print(f"SUCCESS (HTTP {status})")
             success_count += 1

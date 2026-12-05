@@ -89,7 +89,7 @@ ENV_LLM_PROVIDER_SPECS = (
         default_base_url="https://api.groq.com/openai/v1",
         model_vars=("GROQ_MODEL",),
         models_vars=("GROQ_MODELS",),
-        default_model="llama-3.3-70b-versatile",
+        default_model="qwen/qwen3.8-27b",
         tags_vars=("GROQ_TAGS",),
         proxy_vars=("GROQ_PROXY", "ASP_LLM_PROXY"),
     ),

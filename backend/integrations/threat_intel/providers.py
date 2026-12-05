@@ -7,12 +7,13 @@ import httpx
 from pycti import OpenCTIApiClient
 
 from apps.artifacts.models import ArtifactType
-from apps.settings.runtime_config import get_opencti_config, get_otx_config
+from apps.settings.runtime_config import get_abuseipdb_config, get_opencti_config, get_otx_config
 from integrations.threat_intel.models import TIProviderResult
 
 MOCK_PROVIDER_NAME = "MockTIProvider"
 OTX_PROVIDER_NAME = "AlienVaultOTX"
 OPENCTI_PROVIDER_NAME = "OpenCTI"
+ABUSEIPDB_PROVIDER_NAME = "AbuseIPDB"
 MAX_PULSE_SUMMARIES = 5
 MAX_LIST_ITEMS = 12
 OPENCTI_SEARCH_LIMIT = 5
@@ -106,6 +107,125 @@ class MockThreatIntelProvider(BaseThreatIntelProvider):
             tags=["mock"],
             raw={"source": self.name, "rule": "default"},
         )
+
+
+class AbuseIPDBProvider(BaseThreatIntelProvider):
+    name = ABUSEIPDB_PROVIDER_NAME
+    API_URL = "https://api.abuseipdb.com/api/v2/check"
+
+    def __init__(self, *, api_key=None, proxy=None, http_client=None):
+        config = get_abuseipdb_config()
+        self.api_key = config["api_key"] if api_key is None else api_key
+        self.proxy = config["proxy"] if proxy is None else proxy
+        self.http_client = http_client
+
+    def query(self, indicator, *, artifact_type):
+        artifact_type = _artifact_type_value(artifact_type)
+        indicator = str(indicator or "").strip()
+        if artifact_type != ArtifactType.IP_ADDRESS:
+            return TIProviderResult(
+                indicator=indicator,
+                indicator_type="ip",
+                provider=self.name,
+                error="AbuseIPDB supports IP address indicators only.",
+            )
+
+        try:
+            ip = ipaddress.ip_address(indicator)
+        except ValueError:
+            return TIProviderResult(
+                indicator=indicator,
+                indicator_type="ip",
+                provider=self.name,
+                error="Invalid IP address indicator.",
+            )
+
+        if not ip.is_global:
+            return TIProviderResult(
+                indicator=indicator,
+                indicator_type="ip",
+                provider=self.name,
+                risk_level="low",
+                reputation_score=0,
+                is_malicious=False,
+                tags=["non-public"],
+                raw={"source": self.name, "lookup_skipped": "non-public IP"},
+            )
+
+        if not self.api_key:
+            return TIProviderResult(
+                indicator=indicator,
+                indicator_type="ip",
+                provider=self.name,
+                error="AbuseIPDB API key is not configured.",
+            )
+
+        attributes = self._request_json(indicator)
+        if attributes.get("error"):
+            return TIProviderResult(
+                indicator=indicator,
+                indicator_type="ip",
+                provider=self.name,
+                raw=attributes,
+                error=attributes["error"],
+            )
+
+        score = int(attributes.get("abuseConfidenceScore") or 0)
+        risk_level = "high" if score >= 75 else "medium" if score >= 25 else "low"
+        tags = [
+            str(value)
+            for value in (attributes.get("countryCode"), attributes.get("usageType"))
+            if value
+        ]
+        network_context = {
+            key: attributes[key]
+            for key in ("countryCode", "usageType", "isp", "domain")
+            if attributes.get(key)
+        }
+        return TIProviderResult(
+            indicator=indicator,
+            indicator_type="ip",
+            provider=self.name,
+            risk_level=risk_level,
+            reputation_score=score,
+            is_malicious=score >= 50,
+            tags=tags,
+            network_context=network_context or None,
+            raw={
+                "source": self.name,
+                "total_reports": attributes.get("totalReports", 0),
+                "num_distinct_users": attributes.get("numDistinctUsers", 0),
+                "last_reported_at": attributes.get("lastReportedAt"),
+                "is_whitelisted": attributes.get("isWhitelisted"),
+            },
+        )
+
+    def _request_json(self, indicator):
+        headers = {"Accept": "application/json", "Key": self.api_key}
+        params = {"ipAddress": indicator, "maxAgeInDays": 90}
+        try:
+            if self.http_client is None:
+                client_kwargs = {"trust_env": False}
+                if self.proxy:
+                    client_kwargs["proxy"] = self.proxy
+                with httpx.Client(**client_kwargs) as client:
+                    response = client.get(self.API_URL, headers=headers, params=params)
+            else:
+                response = self.http_client.get(self.API_URL, headers=headers, params=params)
+            response.raise_for_status()
+            result = response.json()
+            if not isinstance(result, dict) or not isinstance(result.get("data"), dict):
+                return {"error": "AbuseIPDB response has an unexpected format."}
+            return result["data"]
+        except httpx.HTTPStatusError as exc:
+            logger.info("AbuseIPDB request returned HTTP %s", exc.response.status_code)
+            return {"error": f"AbuseIPDB HTTP {exc.response.status_code}."}
+        except httpx.HTTPError:
+            logger.exception("AbuseIPDB request failed")
+            return {"error": "AbuseIPDB request failed."}
+        except ValueError:
+            logger.exception("AbuseIPDB response is not valid JSON")
+            return {"error": "AbuseIPDB response is not valid JSON."}
 
 
 class OpenCTIProvider(BaseThreatIntelProvider):
@@ -789,6 +909,9 @@ def get_providers():
     config = get_otx_config()
     if config["enabled"] and config["api_key"]:
         providers[OTX_PROVIDER_NAME] = AlienVaultOTXProvider()
+    abuseipdb_config = get_abuseipdb_config()
+    if abuseipdb_config["enabled"] and abuseipdb_config["api_key"]:
+        providers[ABUSEIPDB_PROVIDER_NAME] = AbuseIPDBProvider()
     opencti_config = get_opencti_config()
     if opencti_config["enabled"] and opencti_config["url"] and opencti_config["token"]:
         providers[OPENCTI_PROVIDER_NAME] = OpenCTIProvider()

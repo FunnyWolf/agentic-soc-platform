@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode} from 'react'
 import {Area, Gauge, Radar as RadarChart} from '@ant-design/charts'
 import {Alert, Badge, Button, Card, Progress, Segmented, Skeleton, Space, Statistic, Tabs, Tag, Tooltip, Typography} from 'antd'
-import {InfoCircleOutlined, ReloadOutlined} from '@ant-design/icons'
+import {DownloadOutlined, InfoCircleOutlined, ReloadOutlined} from '@ant-design/icons'
 import {
   Activity,
   BookOpen,
@@ -67,6 +67,104 @@ interface RiskPostureLevel {
 
 function hasValues(data: DashboardLabelValue[]) {
   return data.some((item) => item.value > 0)
+}
+
+function csvCell(value: unknown) {
+  let text = value === null || value === undefined ? '' : String(value)
+  if (typeof value !== 'number' && /^[\u0000-\u0020]*[=+\-@]/.test(text)) {
+    text = `'${text}`
+  }
+  return `"${text.replace(/"/g, '""')}"`
+}
+
+function dashboardCsv(data: DashboardOverview) {
+  const rows: unknown[][] = [
+    ['Báo cáo tổng hợp SOC'],
+    ['Khoảng thời gian', windowLabels[data.window]],
+    ['Bắt đầu từ', data.window_start],
+    ['Tạo lúc', data.generated_at],
+    ['Cache cập nhật lúc', data.cache.refreshed_at],
+    ['Dữ liệu cache đã cũ', data.cache.stale_warning ? 'Có' : 'Không'],
+    [],
+    ['Chỉ số', 'Giá trị'],
+    ['Chỉ số rủi ro đang mở', data.summary.active_risk_index],
+    ['Tổng vụ việc mới', data.summary.total_cases],
+    ['Tổng cảnh báo', data.summary.total_alerts],
+    ['Tổng thực thể', data.summary.total_artifacts],
+    ['Tổng dữ liệu làm giàu', data.summary.total_enrichments],
+    ['Tổng bản ghi tri thức', data.summary.total_knowledge],
+    ['Vụ việc đang mở', data.summary.open_cases],
+    ['Vụ việc nghiêm trọng đang mở', data.summary.open_critical_cases],
+    ['Cảnh báo cao/nghiêm trọng', data.summary.critical_high_alerts],
+    ['Playbook đang chạy', data.summary.running_playbooks],
+    ['Playbook thất bại', data.summary.failed_playbooks],
+    ['Tỷ lệ playbook thành công (%)', data.summary.automation_success_rate],
+    [],
+    ['Thời gian phản ứng', 'Trung bình (giây)', 'Số mẫu'],
+    ['MTTD', data.mean_times.mttd.seconds, data.mean_times.mttd.sample_count],
+    ['MTTA', data.mean_times.mtta.seconds, data.mean_times.mtta.sample_count],
+    ['MTTR', data.mean_times.mttr.seconds, data.mean_times.mttr.sample_count],
+  ]
+
+  const addDistribution = (title: string, values: DashboardLabelValue[]) => {
+    rows.push([], [title, 'Số lượng'])
+    values.forEach((item) => rows.push([item.label, item.value]))
+  }
+
+  addDistribution('Xu hướng cảnh báo', data.alert_trend.map((item) => ({ label: item.time, value: item.value })))
+  addDistribution('Cảnh báo theo mức độ', data.severity_distribution)
+  addDistribution('Vụ việc theo trạng thái', data.case_status_mix)
+  addDistribution('Cảnh báo theo sản phẩm', data.product_category_distribution)
+  addDistribution('MITRE ATT&CK theo chiến thuật', data.mitre_tactics)
+  addDistribution('Playbook theo trạng thái', data.automation)
+  rows.push([], ['Độ phủ làm giàu theo vụ việc (%)', 'Giá trị'])
+  rows.push(['Làm giàu dữ liệu', data.coverage.enrichment_coverage])
+  rows.push([], ['Độ phủ playbook theo vụ việc (%)', 'Giá trị'])
+  rows.push(['Playbook', data.coverage.playbook_coverage])
+  rows.push([], ['Độ phủ và dữ liệu liên quan', 'Số lượng'])
+  rows.push(['Bản ghi tri thức từ Case', data.coverage.knowledge_records])
+  rows.push(['Thực thể liên quan', data.coverage.artifact_records])
+  rows.push(['Bản ghi làm giàu', data.coverage.enrichment_records])
+
+  rows.push([], ['Ma trận MITRE ATT&CK', 'Mức độ', 'Số lượng'])
+  data.mitre_severity_heatmap.forEach((item) => rows.push([item.tactic, item.severity, item.value]))
+  rows.push([], ['Từ khóa mối đe dọa', 'Trọng số'])
+  data.threat_keywords.forEach((item) => rows.push([item.text, item.value]))
+
+  rows.push([], ['Thực thể rủi ro cao', 'Loại', 'Vai trò', 'Giá trị', 'Điểm rủi ro', 'Số cảnh báo'])
+  data.top_risk_artifacts.forEach((item) => rows.push([
+    item.name,
+    item.type,
+    item.role,
+    item.value,
+    item.risk_score,
+    item.alert_count,
+  ]))
+
+  rows.push([], ['Sự kiện gần đây'], ['Loại bản ghi', 'Mã', 'Tiêu đề', 'Mức độ', 'Trạng thái', 'Thời gian'])
+  data.recent_highlights.forEach((item) => rows.push([
+    item.kind,
+    item.readable_id,
+    item.title,
+    item.severity,
+    item.status,
+    item.timestamp,
+  ]))
+
+  return `\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}`
+}
+
+function downloadDashboardCsv(data: DashboardOverview) {
+  const blob = new Blob([dashboardCsv(data)], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  const reportDate = new Date(data.generated_at).toISOString().slice(0, 10)
+  link.href = url
+  link.download = `asp-soc-report-${data.window}-${reportDate}.csv`
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 function formatNumber(value: number | null | undefined) {
@@ -799,6 +897,13 @@ export default function Dashboard() {
                     value={selectedWindow}
                     onChange={(value) => setSelectedWindow(value as DashboardWindow)}
                   />
+                  <Button
+                    icon={<DownloadOutlined />}
+                    disabled={!data}
+                    onClick={() => data && downloadDashboardCsv(data)}
+                  >
+                    Xuất CSV
+                  </Button>
                   <Tooltip title="Làm mới">
                     <Button className="dashboard-refresh-button" icon={<ReloadOutlined />} loading={loading} onClick={() => void loadOverview(selectedWindow)} />
                   </Tooltip>

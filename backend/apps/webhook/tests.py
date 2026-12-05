@@ -1,7 +1,7 @@
 from datetime import timedelta
 from unittest.mock import patch
 
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import Resolver404, resolve
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -302,11 +302,12 @@ class ElasticSecurityIngestTests(TestCase):
             "url": {"full": "https://malicious.example.invalid/stage.ps1"},
         }
 
-        alert = ingest_elastic_security_alert(raw_alert, schedule_analysis=True)
+        ingest_elastic_security_alert(raw_alert, schedule_analysis=True)
 
         self.assertEqual(Case.objects.count(), 1)
         self.assertEqual(Alert.objects.count(), 1)
         self.assertEqual(CaseAnalysisJob.objects.count(), 1)
+        alert = Alert.objects.first()
         self.assertEqual(alert.product_name, "Elastic Security")
         self.assertEqual(alert.severity, "High")
         self.assertEqual(alert.tactic, "Execution")
@@ -332,7 +333,11 @@ class ElasticSecurityIngestTests(TestCase):
 
 class WebhookAPITests(SimpleTestCase):
     def setUp(self):
+        self._settings_override = override_settings(WEBHOOK_SHARED_SECRET="webhook-test-secret")
+        self._settings_override.enable()
+        self.addCleanup(self._settings_override.disable)
         self.client = APIClient()
+        self.client.credentials(HTTP_X_WEBHOOK_SECRET="webhook-test-secret")
 
     @patch("apps.webhook.views.handle_splunk_webhook")
     def test_splunk_webhook_route_uses_new_api_path(self, handle_splunk_webhook_mock):

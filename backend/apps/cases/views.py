@@ -29,6 +29,7 @@ from .ai_quality import (
 from .models import Case, CaseRelationship
 from .serializers import CaseDetailSerializer, CaseListSerializer, CaseRelationshipSerializer
 from .services import suggest_related_cases
+from .timeline import build_case_timeline
 
 
 class CaseViewSet(AuditActorMixin, viewsets.ModelViewSet):
@@ -244,6 +245,11 @@ class CaseViewSet(AuditActorMixin, viewsets.ModelViewSet):
     def ai_quality(self, request, *args, **kwargs):
         case = self.get_object()
         return Response(get_case_ai_quality_payload(case))
+
+    @action(detail=True, methods=["get"], url_path="timeline")
+    def timeline(self, request, *args, **kwargs):
+        case = self.get_object()
+        return Response(build_case_timeline(case))
 
 
 class CaseRelationshipViewSet(AuditActorMixin, viewsets.ModelViewSet):

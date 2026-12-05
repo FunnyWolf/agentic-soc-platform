@@ -44,6 +44,9 @@ def run_case_analysis_once():
         return False
 
     running_job = start_case_analysis_job(job)
+    if running_job is None:
+        return False
+
     try:
         result = run_case_analysis(
             case=running_job.case,

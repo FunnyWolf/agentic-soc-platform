@@ -30,6 +30,16 @@ def _lock_case_correlation_uid(correlation_uid):
         cursor.execute("SELECT pg_advisory_xact_lock(%s)", [lock_id])
 
 
+def _lock_source_alert_uid(product_vendor, source_uid):
+    if not source_uid:
+        return
+
+    lock_key = f"source-alert:{product_vendor}:{source_uid}"
+    lock_id = _correlation_uid_lock_id(lock_key)
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [lock_id])
+
+
 def _get_or_create_case(case_defaults, correlation_uid):
     if correlation_uid:
         existing = Case.objects.filter(correlation_uid=correlation_uid).order_by("created_at").first()
@@ -50,6 +60,7 @@ def create_alert_with_context(
     enrichments,
     schedule_analysis=True,
     analysis_trigger="alert_created",
+    dedupe_on_source=False,
 ):
     case_defaults = dict(case_defaults)
     alert_fields = dict(alert_fields)
@@ -65,6 +76,17 @@ def create_alert_with_context(
         alert_fields["correlation_uid"] = correlation_uid
 
     with transaction.atomic():
+        if dedupe_on_source and alert_fields.get("source_uid"):
+            product_vendor = alert_fields.get("product_vendor", "")
+            source_uid = alert_fields["source_uid"]
+            _lock_source_alert_uid(product_vendor, source_uid)
+            existing_alert = Alert.objects.select_related("case").filter(
+                product_vendor=product_vendor,
+                source_uid=source_uid,
+            ).first()
+            if existing_alert:
+                return AlertContextResult(case=existing_alert.case, alert=existing_alert)
+
         _lock_case_correlation_uid(correlation_uid)
         case = _get_or_create_case(case_defaults, correlation_uid)
         alert = Alert(case=case, **alert_fields)

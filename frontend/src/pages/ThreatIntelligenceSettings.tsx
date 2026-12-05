@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useState} from 'react'
-import {Button, Card, Form, Input, Space, Switch, Tabs} from 'antd'
+import {Alert, Button, Card, Form, Input, Space, Switch, Tabs} from 'antd'
 import {message} from '../utils/appMessage'
-import {ChartNetwork, SatelliteDish} from 'lucide-react'
+import {ChartNetwork, SatelliteDish, ShieldCheck} from 'lucide-react'
 import client from '../api/client'
 
 interface AlienVaultOTXConfig {
@@ -19,6 +19,14 @@ interface OpenCTIConfig {
   token: string
   token_configured: boolean
   ssl_verify: boolean
+  proxy: string
+  updated_at?: string
+}
+
+interface AbuseIPDBConfig {
+  enabled: boolean
+  api_key: string
+  api_key_configured: boolean
   proxy: string
   updated_at?: string
 }
@@ -50,6 +58,15 @@ function initialOpenCTIValues(): OpenCTIConfig {
   }
 }
 
+function initialAbuseIPDBValues(): AbuseIPDBConfig {
+  return {
+    enabled: false,
+    api_key: '',
+    api_key_configured: false,
+    proxy: '',
+  }
+}
+
 function apiErrorMessage(error: unknown, fallback: string) {
   const response = error as { response?: { data?: unknown } }
   const data = response.response?.data
@@ -66,6 +83,7 @@ function apiErrorMessage(error: unknown, fallback: string) {
 export default function ThreatIntelligenceSettings() {
   const [otxForm] = Form.useForm<AlienVaultOTXConfig>()
   const [openctiForm] = Form.useForm<OpenCTIConfig>()
+  const [abuseipdbForm] = Form.useForm<AbuseIPDBConfig>()
   const [loading, setLoading] = useState(false)
   const [savingProvider, setSavingProvider] = useState<string | null>(null)
   const [testingProvider, setTestingProvider] = useState<string | null>(null)
@@ -73,22 +91,26 @@ export default function ThreatIntelligenceSettings() {
   const loadConfig = useCallback(async () => {
     setLoading(true)
     try {
-      const [otxResponse, openctiResponse] = await Promise.all([
+      const [otxResponse, openctiResponse, abuseipdbResponse] = await Promise.all([
         client.get<AlienVaultOTXConfig>('/settings/threat-intel/otx/', {
           params: { reveal_secrets: true },
         }),
         client.get<OpenCTIConfig>('/settings/threat-intel/opencti/', {
           params: { reveal_secrets: true },
         }),
+        client.get<AbuseIPDBConfig>('/settings/threat-intel/abuseipdb/', {
+          params: { reveal_secrets: true },
+        }),
       ])
       otxForm.setFieldsValue({ ...initialOTXValues(), ...otxResponse.data })
       openctiForm.setFieldsValue({ ...initialOpenCTIValues(), ...openctiResponse.data })
+      abuseipdbForm.setFieldsValue({ ...initialAbuseIPDBValues(), ...abuseipdbResponse.data })
     } catch (error: unknown) {
       message.error(apiErrorMessage(error, 'Không thể tải cấu hình tình báo mối đe dọa'))
     } finally {
       setLoading(false)
     }
-  }, [openctiForm, otxForm])
+  }, [abuseipdbForm, openctiForm, otxForm])
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -167,6 +189,42 @@ export default function ThreatIntelligenceSettings() {
     }
   }
 
+  const saveAbuseIPDBConfig = async () => {
+    setSavingProvider('abuseipdb')
+    try {
+      const values = await abuseipdbForm.validateFields()
+      const { data } = await client.patch<AbuseIPDBConfig>('/settings/threat-intel/abuseipdb/', {
+        ...values,
+        api_key: values.api_key || '',
+        proxy: values.proxy || '',
+      })
+      abuseipdbForm.setFieldsValue({ ...initialAbuseIPDBValues(), ...data, api_key: values.api_key || '' })
+      message.success('Đã lưu cấu hình AbuseIPDB')
+    } catch (error: unknown) {
+      message.error(apiErrorMessage(error, 'Lưu cấu hình AbuseIPDB thất bại'))
+    } finally {
+      setSavingProvider(null)
+    }
+  }
+
+  const testAbuseIPDBConfig = async () => {
+    setTestingProvider('abuseipdb')
+    try {
+      const values = await abuseipdbForm.validateFields()
+      const { data } = await client.post<ProviderTestResult>('/settings/threat-intel/abuseipdb/test/', {
+        ...values,
+        api_key: values.api_key || '',
+        proxy: values.proxy || '',
+      })
+      if (data.success) message.success(data.detail)
+      else message.error(data.detail)
+    } catch (error: unknown) {
+      message.error(apiErrorMessage(error, 'Kiểm tra cấu hình AbuseIPDB thất bại'))
+    } finally {
+      setTestingProvider(null)
+    }
+  }
+
   return (
     <div style={{ height: '100%', minHeight: 0, overflow: 'auto' }}>
       <Tabs
@@ -223,6 +281,41 @@ export default function ThreatIntelligenceSettings() {
                   <Space>
                     <Button onClick={testOpenCTIConfig} loading={testingProvider === 'opencti'}>Kiểm tra</Button>
                     <Button type="primary" onClick={saveOpenCTIConfig} loading={savingProvider === 'opencti'}>Lưu</Button>
+                  </Space>
+                </Form>
+              </Card>
+            ),
+          },
+          {
+            key: 'abuseipdb',
+            label: 'AbuseIPDB',
+            icon: <ShieldCheck size={16} />,
+            children: (
+              <Card loading={loading}>
+                <Alert
+                  type="info"
+                  showIcon
+                  title={(
+                    <span>
+                      Chỉ tra cứu IP public; key được cấp từ tài khoản riêng của{' '}
+                      <a href="https://www.abuseipdb.com/register" target="_blank" rel="noreferrer">AbuseIPDB</a>.
+                    </span>
+                  )}
+                  style={{ marginBottom: 16 }}
+                />
+                <Form form={abuseipdbForm} layout="vertical" initialValues={initialAbuseIPDBValues()} style={{ maxWidth: 760 }}>
+                  <Form.Item name="enabled" label="Bật" valuePropName="checked">
+                    <Switch />
+                  </Form.Item>
+                  <Form.Item name="api_key" label="API Key" rules={[{ required: true, message: 'API key là bắt buộc' }]}>
+                    <Input.Password autoComplete="new-password" />
+                  </Form.Item>
+                  <Form.Item name="proxy" label="Proxy">
+                    <Input placeholder="http://127.0.0.1:7890" />
+                  </Form.Item>
+                  <Space>
+                    <Button onClick={testAbuseIPDBConfig} loading={testingProvider === 'abuseipdb'}>Kiểm tra</Button>
+                    <Button type="primary" onClick={saveAbuseIPDBConfig} loading={savingProvider === 'abuseipdb'}>Lưu</Button>
                   </Space>
                 </Form>
               </Card>

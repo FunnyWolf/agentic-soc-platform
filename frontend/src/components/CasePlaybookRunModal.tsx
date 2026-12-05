@@ -1,5 +1,5 @@
 import {type CSSProperties, useCallback, useEffect, useMemo, useRef, useState} from 'react'
-import {Alert, Button, Empty, Input, Modal, Space, Table, Tag, theme, Tooltip, Typography} from 'antd'
+import {Alert, Button, Checkbox, Empty, Input, Modal, Space, Table, Tag, theme, Tooltip, Typography} from 'antd'
 import {message} from '../utils/appMessage'
 import {ReloadOutlined, SearchOutlined, ThunderboltOutlined} from '@ant-design/icons'
 import type {ColumnsType} from 'antd/es/table'
@@ -79,6 +79,7 @@ export function CasePlaybookRunModal({
   const [userInput, setUserInput] = useState(initialUserInput || '')
   const [loading, setLoading] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [dryRun, setDryRun] = useState(false)
   const [loadError, setLoadError] = useState('')
   const requestIdRef = useRef(0)
 
@@ -200,12 +201,15 @@ export function CasePlaybookRunModal({
     if (!selectedDefinition || !caseId) return
     setSubmitting(true)
     try {
-      const { data } = await client.post<{ job_status?: string }>('/playbooks/run/', {
+      const { data } = await client.post<{ dry_run?: boolean; job_status?: string }>('/playbooks/run/', {
         name: selectedDefinition.name,
         case: caseId,
         user_input: userInput,
+        dry_run: dryRun,
       })
-      if (data?.job_status === 'Awaiting Approval') {
+      if (data?.dry_run || data?.job_status === 'Simulated') {
+        message.success('Đã tạo bản mô phỏng; mã Playbook và hành động bên ngoài không được thực thi')
+      } else if (data?.job_status === 'Awaiting Approval') {
         message.warning('Playbook đã được gửi và đang chờ phê duyệt trước khi thực thi')
       } else {
         message.success('Đã gửi yêu cầu chạy Playbook')
@@ -244,7 +248,7 @@ export function CasePlaybookRunModal({
           Hủy
         </Button>,
         <Button key="run" type="primary" icon={<ThunderboltOutlined />} loading={submitting} disabled={runDisabled} onClick={submit}>
-          Chạy
+          {dryRun ? 'Mô phỏng' : 'Chạy'}
         </Button>,
       ]}
     >
@@ -292,12 +296,25 @@ export function CasePlaybookRunModal({
               <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
                 {selectedDefinition.description || 'Không có mô tả.'}
               </Typography.Paragraph>
+              <Checkbox checked={dryRun} onChange={(event) => setDryRun(event.target.checked)} disabled={submitting}>
+                Chạy thử an toàn (dry-run)
+              </Checkbox>
+              {dryRun && (
+                <Alert
+                  type="info"
+                  showIcon
+                  title="Chỉ tạo bản mô phỏng"
+                  description="Mã Playbook không được gọi; hệ thống không thực hiện yêu cầu ra ngoài hoặc thay đổi dữ liệu."
+                />
+              )}
               {(selectedDefinition.risk_level === 'High' || selectedDefinition.risk_level === 'Critical') && (
                 <Alert
                   type="warning"
                   showIcon
                   title={`Playbook mức rủi ro ${localizeChoiceLabel(selectedDefinition.risk_level)}`}
-                  description="Khi gửi, tác vụ sẽ ở trạng thái Chờ phê duyệt cho tới khi được chuyên viên xét duyệt."
+                  description={dryRun
+                    ? 'Bản mô phỏng không cần phê duyệt vì không thực thi mã Playbook.'
+                    : 'Khi gửi, tác vụ sẽ ở trạng thái Chờ phê duyệt cho tới khi được chuyên viên xét duyệt.'}
                 />
               )}
               <div style={{ marginTop: 'auto' }}>

@@ -98,6 +98,13 @@ def run_module_once(definition, *, redis_client=None, block_ms=None, consumer_na
             exc.stream,
             exc.message_id,
         )
+        redis_client.dead_letter_message(
+            definition.stream_name,
+            group,
+            exc.message_id,
+            error=exc,
+            raw_data=exc.raw_data,
+        )
         return True
     if message is None:
         return False
@@ -112,6 +119,9 @@ def run_module_once(definition, *, redis_client=None, block_ms=None, consumer_na
             definition.stream_name,
             message["message_id"],
         )
+        return True
+
+    redis_client.acknowledge_message(definition.stream_name, group, message["message_id"])
     return True
 
 

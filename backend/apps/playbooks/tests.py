@@ -10,6 +10,7 @@ from apps.agentic.services.playbooks import (
     approve_playbook_run,
     claim_pending_playbook_run,
     create_pending_playbook_run,
+    create_simulated_playbook_run,
     reject_playbook_run,
 )
 from apps.cases.models import Case
@@ -93,3 +94,67 @@ class PlaybookApprovalGateTests(TestCase):
         )
         with self.assertRaises(ValueError):
             reject_playbook_run(run, user=self.analyst, note="Too late")
+
+    def test_dry_run_records_a_simulation_without_queuing_playbook_code(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            script_path = Path(tmpdir) / "high_risk_action.py"
+            script_path.write_text(
+                "\n".join(
+                    [
+                        "from apps.agentic.runtime.base import BasePlaybook",
+                        "class Playbook(BasePlaybook):",
+                        "    NAME = 'Isolate Host'",
+                        "    RISK_LEVEL = 'High'",
+                        "    DESC = 'Isolate the affected host.'",
+                        "    def run(self):",
+                        "        raise AssertionError('dry-run must not execute playbook code')",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            from unittest.mock import patch
+
+            with patch(
+                "apps.agentic.services.playbooks.default_playbook_script_dirs",
+                return_value=[Path(tmpdir)],
+            ):
+                run = create_simulated_playbook_run(
+                    name="Isolate Host",
+                    case=self.case,
+                    user=self.analyst,
+                    user_input="Host: endpoint-01",
+                )
+
+        self.assertTrue(run.dry_run)
+        self.assertEqual(run.job_status, PlaybookJobStatus.SIMULATED)
+        self.assertTrue(run.requires_approval)
+        self.assertEqual(run.run_messages.count(), 4)
+        self.assertIsNone(claim_pending_playbook_run())
+
+    def test_run_api_returns_simulated_status_for_dry_run(self):
+        client = APIClient()
+        client.force_authenticate(self.analyst)
+
+        response = client.post(
+            "/api/playbooks/run/",
+            {"name": "Investigation", "case": str(self.case.pk), "dry_run": True},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(response.data["dry_run"])
+        self.assertEqual(response.data["job_status"], PlaybookJobStatus.SIMULATED)
+        self.assertIsNone(claim_pending_playbook_run())
+
+    def test_run_api_rejects_non_boolean_dry_run_value(self):
+        client = APIClient()
+        client.force_authenticate(self.analyst)
+
+        response = client.post(
+            "/api/playbooks/run/",
+            {"name": "Investigation", "case": str(self.case.pk), "dry_run": "yes"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("dry_run", response.data)

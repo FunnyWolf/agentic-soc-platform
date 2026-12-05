@@ -5,6 +5,7 @@ from datetime import UTC, timedelta
 
 from django.utils import timezone
 
+from apps.settings.models import SiemElkActionCheckpoint
 from apps.settings.runtime_config import get_elk_config, invalidate
 from apps.webhook.service import handle_kibana_webhook
 from integrations.siem.clients import get_elk_client
@@ -13,6 +14,8 @@ logger = logging.getLogger(__name__)
 
 ELK_CLIENT_CONFIG_FIELDS = ("host", "api_key", "verify_certs")
 ELASTIC_SECURITY_ALERT_STREAM = "ELASTIC-SECURITY-ALERTS"
+ELK_CHECKPOINT_OVERLAP = timedelta(minutes=5)
+ELK_PIT_KEEP_ALIVE = "5m"
 
 
 @dataclass
@@ -54,7 +57,6 @@ class ELKActionProcessor:
         self.interval_seconds = interval_seconds if interval_seconds is not None else config["action_poll_interval_seconds"]
         self.size = size if size is not None else config["action_size"]
         self.elk_client_config = self.client_config(config)
-        self.last_check_time = None
 
     @staticmethod
     def load_config():
@@ -91,12 +93,19 @@ class ELKActionProcessor:
         config = self.refresh_config()
         current_time = end_time or timezone.now()
         if not config["process_alert_from_index_enabled"]:
-            self.last_check_time = current_time
             logger.info("ELK Process Alert From Index is disabled; skipping poll")
             return ProcessResult()
 
-        if self.last_check_time is None:
-            self.last_check_time = start_time or current_time - timedelta(seconds=self.interval_seconds)
+        checkpoint, _ = SiemElkActionCheckpoint.objects.get_or_create(
+            host=config["host"],
+            index_name=self.index_name,
+        )
+        if start_time is not None:
+            query_start_time = start_time
+        elif checkpoint.last_completed_at is not None:
+            query_start_time = checkpoint.last_completed_at - ELK_CHECKPOINT_OVERLAP
+        else:
+            query_start_time = current_time - timedelta(seconds=self.interval_seconds)
 
         query_body = {
             "bool": {
@@ -104,7 +113,7 @@ class ELKActionProcessor:
                     {
                         "range": {
                             "@timestamp": {
-                                "gte": format_es_time(self.last_check_time),
+                                "gte": format_es_time(query_start_time),
                                 "lt": format_es_time(current_time),
                             }
                         }
@@ -114,22 +123,72 @@ class ELKActionProcessor:
         }
 
         elk_client = self.elk_client or get_elk_client()
-        response = elk_client.search(
-            index=self.index_name,
-            query=query_body,
-            size=self.size,
-            sort=[{"@timestamp": {"order": "asc"}}],
-        )
         result = ProcessResult()
-        for action_hit in response.get("hits", {}).get("hits", []):
+        if callable(getattr(elk_client, "open_point_in_time", None)):
+            self._process_with_point_in_time(elk_client, query_body, result)
+        else:
+            response = elk_client.search(
+                index=self.index_name,
+                query=query_body,
+                size=self.size,
+                sort=[{"@timestamp": {"order": "asc"}}],
+            )
+            self._process_hits(response.get("hits", {}).get("hits", []), result)
+
+        checkpoint.last_completed_at = current_time
+        checkpoint.save(update_fields=["last_completed_at", "updated_at"])
+        return result
+
+    def _process_with_point_in_time(self, elk_client, query_body, result):
+        pit_response = elk_client.open_point_in_time(
+            index=self.index_name,
+            keep_alive=ELK_PIT_KEEP_ALIVE,
+        )
+        pit_id = pit_response.get("id") or pit_response.get("pit_id")
+        if not pit_id:
+            raise RuntimeError("ELK did not return a point-in-time ID.")
+
+        search_after = None
+        try:
+            while True:
+                search_kwargs = {
+                    "pit": {"id": pit_id, "keep_alive": ELK_PIT_KEEP_ALIVE},
+                    "query": query_body,
+                    "size": self.size,
+                    "sort": [
+                        {"@timestamp": {"order": "asc"}},
+                        {"_shard_doc": {"order": "asc"}},
+                    ],
+                }
+                if search_after is not None:
+                    search_kwargs["search_after"] = search_after
+
+                response = elk_client.search(**search_kwargs)
+                pit_id = response.get("pit_id") or pit_id
+                hits = response.get("hits", {}).get("hits", [])
+                self._process_hits(hits, result)
+                if len(hits) < self.size:
+                    break
+
+                search_after = hits[-1].get("sort") if hits and isinstance(hits[-1], dict) else None
+                if not search_after:
+                    raise RuntimeError("ELK search page is missing sort values; checkpoint was not advanced.")
+        finally:
+            try:
+                elk_client.close_point_in_time(id=pit_id)
+            except Exception:
+                logger.warning("Failed to close ELK point-in-time search", exc_info=True)
+
+    def _process_hits(self, hits, result):
+        for action_hit in hits:
             result.actions += 1
             action_source = action_hit.get("_source") if isinstance(action_hit, dict) else None
-            sent, skipped = self.process_action(action_source if isinstance(action_source, dict) else {})
+            action_source = dict(action_source) if isinstance(action_source, dict) else {}
+            if isinstance(action_hit, dict) and action_hit.get("_id"):
+                action_source.setdefault("_id", action_hit["_id"])
+            sent, skipped = self.process_action(action_source)
             result.sent += sent
             result.skipped += skipped
-
-        self.last_check_time = current_time
-        return result
 
     def process_action(self, action_data):
         if _is_elastic_security_alert_doc(action_data):

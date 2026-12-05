@@ -3,6 +3,7 @@ import {
     BlockOutlined,
     CheckCircleOutlined,
     FileTextOutlined,
+    HistoryOutlined,
     PauseCircleOutlined,
     PlayCircleOutlined,
     PlusCircleOutlined,
@@ -14,6 +15,7 @@ import {BookOpenText, BrainCircuit, BriefcaseBusiness, Fingerprint, Link2, Siren
 import AlertBasicView from '../components/AlertBasicView'
 import ArtifactBasicView from '../components/ArtifactBasicView'
 import CaseBasicView from '../components/CaseBasicView'
+import CaseTimelineView from '../components/CaseTimelineView'
 import CaseInvestigationView from '../components/CaseInvestigationView'
 import CaseKnowledgeView from '../components/CaseKnowledgeView'
 import CasePlaybookAction from '../components/CasePlaybookRunModal'
@@ -162,6 +164,7 @@ const playbookJobStatusTag = (v: unknown) => {
     const status = String(v || '')
     const options = [
         {label: 'Chờ phê duyệt', value: 'Awaiting Approval', color: 'gold'},
+        {label: 'Mô phỏng', value: 'Simulated', color: 'purple'},
         {label: 'Thành công', value: 'Success', color: 'green'},
         {label: 'Thất bại', value: 'Failed', color: 'red'},
         {label: 'Đang chờ', value: 'Pending', color: 'gold'},
@@ -248,6 +251,17 @@ const field = (key: string, label: string, valueType: AdvancedFilterFieldConfig[
 
 const emptyTabs = {
     case: [
+        {
+            key: 'timeline',
+            label: 'Dòng thời gian',
+            icon: <HistoryOutlined/>,
+            render: (record: RecordRow, options?: RecordTabRenderOptions) => (
+                <CaseTimelineView
+                    caseId={String(record.id || '')}
+                    onOpenResource={options?.onOpenResource}
+                />
+            ),
+        },
         {
             key: 'alerts',
             label: 'Cảnh báo',

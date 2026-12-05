@@ -77,6 +77,7 @@ export default function PlaybookBasicView({ record, onOpenResource, onRefresh, r
   const playbookRunId = String(value(record, 'id') || '')
   const jobStatus = String(value(record, 'job_status') || '')
   const riskLevel = String(value(record, 'risk_level') || '')
+  const dryRun = value(record, 'dry_run') === true
   const caseRowId = value(record, 'case_id') as string | number | null | undefined
   const caseReadableId = upperStringValue(record, 'case_readable_id')
   const caseLabel = caseReadableId === '—'
@@ -138,6 +139,15 @@ export default function PlaybookBasicView({ record, onOpenResource, onRefresh, r
 
   return (
     <div style={{ padding: '20px 20px 16px', overflow: 'auto', height: '100%', boxSizing: 'border-box' }}>
+      {dryRun && (
+        <Alert
+          type="info"
+          showIcon
+          style={{marginBottom: 16}}
+          title="Lượt chạy mô phỏng (dry-run)"
+          description="Mã Playbook không được thực thi; không có hành động bên ngoài hoặc thay đổi dữ liệu."
+        />
+      )}
       {jobStatus === 'Awaiting Approval' && (
         <Alert
           type="warning"

@@ -23,6 +23,7 @@ from .models import (
     RuntimeConfig,
     SiemElkConfig,
     SiemSplunkConfig,
+    ThreatIntelAbuseIPDBConfig,
     ThreatIntelAlienVaultOTXConfig,
     ThreatIntelOpenCTIConfig,
 )
@@ -34,15 +35,17 @@ from .serializers import (
     SiemElkConfigSerializer,
     SiemSplunkConfigSerializer,
     RuntimeConfigSerializer,
+    ThreatIntelAbuseIPDBConfigSerializer,
     ThreatIntelAlienVaultOTXConfigSerializer,
     ThreatIntelOpenCTIConfigSerializer,
 )
-from .services import test_alienvault_otx_config, test_elk_config, test_llm_provider, test_opencti_config, test_splunk_config
+from .services import test_abuseipdb_config, test_alienvault_otx_config, test_elk_config, test_llm_provider, test_opencti_config, test_splunk_config
 
 logger = logging.getLogger(__name__)
 
 LLM_AUDIT_FIELDS = ("name", "base_url", "model", "proxy", "tags", "enabled", "priority", "api_key")
 OTX_AUDIT_FIELDS = ("enabled", "api_key", "base_url", "proxy")
+ABUSEIPDB_AUDIT_FIELDS = ("enabled", "api_key", "proxy")
 OPENCTI_AUDIT_FIELDS = ("enabled", "url", "token", "ssl_verify", "proxy")
 SPLUNK_AUDIT_FIELDS = ("host", "port", "username", "password", "scheme", "verify")
 ELK_AUDIT_FIELDS = (
@@ -319,6 +322,12 @@ def _otx_config_from_instance(instance, values):
     return config
 
 
+def _abuseipdb_config_from_instance(instance, values):
+    config = _snapshot(instance, ABUSEIPDB_AUDIT_FIELDS)
+    config.update(values)
+    return config
+
+
 def _opencti_config_from_instance(instance, values):
     config = _snapshot(instance, OPENCTI_AUDIT_FIELDS)
     config.update(values)
@@ -372,6 +381,51 @@ class ThreatIntelAlienVaultOTXTestView(views.APIView):
             "settings.threat_intel.otx.test",
             test_alienvault_otx_config,
             _otx_config_from_instance(instance, serializer.validated_data),
+        )
+        _write_audit(instance, "test", request.user, metadata={"success": result["success"]})
+        return Response(result, status=status.HTTP_200_OK)
+
+
+class ThreatIntelAbuseIPDBConfigView(views.APIView):
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def get_serializer_context(self):
+        return {
+            "reveal_secrets": self.request.query_params.get("reveal_secrets") in {"1", "true", "yes"},
+        }
+
+    def get(self, request):
+        instance = ThreatIntelAbuseIPDBConfig.get_current()
+        if self.get_serializer_context().get("reveal_secrets"):
+            _write_audit(instance, "reveal", request.user, metadata={"fields": ["api_key"]})
+        serializer = ThreatIntelAbuseIPDBConfigSerializer(instance, context=self.get_serializer_context())
+        return Response(serializer.data)
+
+    @transaction.atomic
+    def patch(self, request):
+        instance = ThreatIntelAbuseIPDBConfig.get_current()
+        before = _snapshot(instance, ABUSEIPDB_AUDIT_FIELDS)
+        serializer = ThreatIntelAbuseIPDBConfigSerializer(instance, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        instance = serializer.save()
+        changes = _audit_changes(before, _snapshot(instance, ABUSEIPDB_AUDIT_FIELDS), {"api_key"})
+        if changes:
+            _write_audit(instance, "update", request.user, changes=changes)
+        transaction.on_commit(lambda: invalidate("abuseipdb"))
+        return Response(ThreatIntelAbuseIPDBConfigSerializer(instance).data)
+
+
+class ThreatIntelAbuseIPDBTestView(views.APIView):
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def post(self, request):
+        instance = ThreatIntelAbuseIPDBConfig.get_current()
+        serializer = ThreatIntelAbuseIPDBConfigSerializer(instance, data=request.data or {}, partial=True)
+        serializer.is_valid(raise_exception=True)
+        result = _run_config_test(
+            "settings.threat_intel.abuseipdb.test",
+            test_abuseipdb_config,
+            _abuseipdb_config_from_instance(instance, serializer.validated_data),
         )
         _write_audit(instance, "test", request.user, metadata={"success": result["success"]})
         return Response(result, status=status.HTTP_200_OK)

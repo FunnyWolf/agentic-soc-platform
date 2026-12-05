@@ -174,6 +174,51 @@ def test_opencti_config(config):
         }
 
 
+def test_abuseipdb_config(config):
+    api_key = (config.get("api_key") or "").strip()
+    proxy = (config.get("proxy") or "").strip()
+    if not api_key:
+        return {
+            "success": False,
+            "detail": "AbuseIPDB API key is not configured.",
+            "response_preview": "",
+        }
+
+    client_kwargs = {"trust_env": False}
+    if proxy:
+        client_kwargs["proxy"] = proxy
+    try:
+        with httpx.Client(**client_kwargs) as client:
+            response = client.get(
+                "https://api.abuseipdb.com/api/v2/check",
+                headers={"Accept": "application/json", "Key": api_key},
+                params={"ipAddress": "8.8.8.8", "maxAgeInDays": 90},
+            )
+        if response.is_success:
+            data = response.json().get("data", {})
+            preview = {
+                "ip_address": data.get("ipAddress"),
+                "abuse_confidence_score": data.get("abuseConfidenceScore"),
+            }
+            return {
+                "success": True,
+                "detail": "AbuseIPDB authentication succeeded.",
+                "response_preview": str(preview)[:500],
+            }
+        return {
+            "success": False,
+            "detail": f"AbuseIPDB test failed with HTTP {response.status_code}.",
+            "response_preview": _redact(response.text, [api_key])[:500],
+        }
+    except Exception:
+        logger.exception("AbuseIPDB configuration test failed")
+        return {
+            "success": False,
+            "detail": "AbuseIPDB test failed due to a connection error.",
+            "response_preview": "",
+        }
+
+
 def test_splunk_config(config):
     import splunklib.client
 
@@ -213,13 +258,37 @@ def test_elk_config(config):
             verify_certs=bool(config.get("verify_certs")),
         )
         info = client.info()
+        action_index = str(config.get("action_index") or "").strip()
+        index_readable = None
+        if action_index:
+            try:
+                client.search(
+                    index=action_index,
+                    query={"match_all": {}},
+                    size=0,
+                    track_total_hits=False,
+                )
+            except Exception as exc:
+                status_code = getattr(getattr(exc, "meta", None), "status", None)
+                if status_code == 404:
+                    detail = "ELK responded, but no indices matched the configured action index."
+                elif status_code == 403:
+                    detail = "ELK responded, but the API key cannot search the configured action index."
+                else:
+                    detail = "ELK responded, but the configured action index could not be searched."
+                return {"success": False, "detail": detail, "response_preview": ""}
+            index_readable = True
+
+        preview = {
+            "cluster_name": info.get("cluster_name"),
+            "version": (info.get("version") or {}).get("number") if isinstance(info.get("version"), dict) else "",
+        }
+        if index_readable is not None:
+            preview["action_index_readable"] = index_readable
         return {
             "success": True,
-            "detail": "ELK responded successfully.",
-            "response_preview": str({
-                "cluster_name": info.get("cluster_name"),
-                "version": (info.get("version") or {}).get("number") if isinstance(info.get("version"), dict) else "",
-            })[:500],
+            "detail": "ELK and the configured action index responded successfully.",
+            "response_preview": str(preview)[:500],
         }
     except Exception:
         logger.exception("ELK configuration test failed")

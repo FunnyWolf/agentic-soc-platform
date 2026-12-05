@@ -197,6 +197,7 @@ export const PLAYBOOK_JOB_STATUS_LABELS: Record<string, string> = {
   Failed: 'Thất bại',
   Pending: 'Đang chờ',
   Running: 'Đang chạy',
+  Simulated: 'Mô phỏng (dry-run)',
   Rejected: 'Đã từ chối',
 }
 

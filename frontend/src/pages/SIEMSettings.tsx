@@ -273,9 +273,10 @@ function ElkSettings() {
             <Form.Item
               name="action_index"
               label="Index hành động"
+              help="Elastic Security: .alerts-security.alerts-*; Kibana Action Connector: index nhận alert. Index logs-* thông thường không tự chuyển thành Case."
               rules={processAlertFromIndexEnabled ? [{ required: true, message: 'Index hành động là bắt buộc' }] : []}
             >
-              <Input placeholder="siem-alert" />
+              <Input placeholder=".alerts-security.alerts-*" />
             </Form.Item>
           </Col>
           <Col span={12}>

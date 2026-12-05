@@ -34,6 +34,7 @@ class PlaybookSerializer(serializers.ModelSerializer):
             "case_title",
             "name",
             "risk_level",
+            "dry_run",
             "requires_approval",
             "user_input",
             "user",

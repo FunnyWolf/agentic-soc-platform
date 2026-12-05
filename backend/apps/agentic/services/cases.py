@@ -50,7 +50,7 @@ def request_case_analysis(*, case, trigger, scheduled_at=None):
 def start_case_analysis_job(job):
     locked = CaseAnalysisJob.objects.select_for_update().get(pk=job.pk)
     if locked.status != AgenticJobStatus.PENDING:
-        raise ValueError(f"CaseAnalysisJob must be Pending before start, got {locked.status}")
+        return None
     locked.status = AgenticJobStatus.RUNNING
     locked.started_at = timezone.now()
     locked.error = ""

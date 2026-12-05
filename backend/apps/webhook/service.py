@@ -413,6 +413,7 @@ def ingest_elastic_security_alert(raw_alert, *, schedule_analysis=True, trigger=
         enrichments=[],
         schedule_analysis=schedule_analysis,
         analysis_trigger=trigger,
+        dedupe_on_source=True,
     )
 
 

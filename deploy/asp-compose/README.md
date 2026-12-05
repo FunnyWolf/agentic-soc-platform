@@ -32,12 +32,61 @@ docker compose exec asp-web python manage.py createsuperuser
 
 Deployment settings are stored in `.env`. The generated random service credentials do not need to be changed manually. After initialization, do not change only the PostgreSQL, Redis, or RustFS password in `.env`, because application and server credentials would no longer match.
 
+Set `WEBHOOK_SHARED_SECRET` (generate one with `openssl rand -hex 32`) and configure the same value as the `X-Webhook-Secret` header on Splunk, Kibana, and Wazuh webhook requests. Webhook requests are rejected when this secret is unset. Configure the senders and `.env` before restarting the application services.
+
 After changing other `.env` settings, run:
 
 ```bash
 docker compose up -d
 ./scripts/doctor.sh
 ```
+
+## Local Wazuh demo
+
+Start ASP Compose first and set `WEBHOOK_SHARED_SECRET` in its `.env`. Then, from `deploy/wazuh-lab`, start the local Wazuh Manager, Indexer, and Dashboard:
+
+```powershell
+docker compose --env-file ..\asp-compose\.env --profile setup run --rm wazuh-certs-generator
+docker compose --env-file ..\asp-compose\.env --profile setup run --rm --no-deps wazuh-certs-permissions
+docker compose --env-file ..\asp-compose\.env up -d
+.\configure-integration.ps1
+```
+
+Generate certificates on the first launch; on later restarts, skip the first two commands. The integration forwards Wazuh alerts at level 3 or higher to ASP. The Wazuh Dashboard is available at `https://localhost:8444` (demo login `admin` / `SecretPassword`); ASP remains at `https://localhost:8443`. This password is for local demonstration only; do not expose these ports publicly. Send a simulated alert directly to the ASP webhook with:
+
+```powershell
+$env:WEBHOOK_SHARED_SECRET = (Select-String '^WEBHOOK_SHARED_SECRET=' ..\asp-compose\.env).Line.Split('=', 2)[1]
+python .\simulate_wazuh_alerts.py --scenario brute_force
+Remove-Item Env:\WEBHOOK_SHARED_SECRET
+```
+
+The simulator sends a Wazuh-shaped alert directly to ASP; it does not mean a Wazuh Agent is enrolled or that a real detection event was generated. The sender and ASP must use the same `WEBHOOK_SHARED_SECRET`.
+
+## Elastic alerts and reports
+
+In ASP, open **System Settings → SIEM → ELK**, enter the Elastic host and a dedicated API key, then use **Test** to verify the connection. Enable **Process alerts from index** and set **Action index** to the Elastic Security alert index (for example, `.alerts-security.alerts-*`). For a Kibana Action Connector, enter its corresponding index. The API key needs the permissions required by the connection test and to read the target index.
+
+**Test** also checks that the Action index can be searched. If no indices match, create or select the actual alert index in Elastic and update this setting. Reading restricted indices such as `.alerts-*` also requires the API key to have the corresponding restricted-index read privilege. Ordinary `logs-*` documents do not become ASP alerts automatically; configure an Elastic Security alert index or a Kibana Action Connector alert index.
+
+Check that these background services are running:
+
+```bash
+docker compose ps asp-worker-elk-action asp-worker-module asp-worker-case-analysis asp-worker-dashboard-cache
+```
+
+The Module worker acknowledges a Redis message only after successful processing. Failed messages remain pending and are reclaimed after five idle minutes; malformed JSON is written to the corresponding `<stream>:dead-letter` stream. If Redis trims a still-pending message because of the stream length limit, `XAUTOCLAIM` records its ID and reason in the dead-letter stream, but the original payload cannot be recovered. Use worker logs and Redis monitoring to investigate.
+
+On first enable, the worker starts from the most recent polling interval. For a historical backfill, begin with a short time range and expand it as needed; each new alert may create a Case and queue an AI investigation, which uses the configured model quota. The date below is an example; replace it with the desired UTC start time:
+
+```bash
+docker compose run --rm asp-worker-elk-action python manage.py run_elk_action_worker --once --start-time 2026-11-29T00:00:00Z
+```
+
+First-time initialization and the upgrade script run database migrations. After real alerts arrive, allow the ELK, Module, Case Analysis, and Dashboard Cache workers to process them. The Dashboard exports aggregate CSV reports for 24 hours, 7 days, or 30 days; each Case page shows its AI investigation report.
+
+AI investigation reports need an enabled LLM provider tagged `structured_output`. Add your own compatible provider under **System Settings → LLM Providers**, select that tag, test the connection, and save. You can also store your own provider environment variables in the deployment `.env`, then run `docker compose run --rm asp-migrate` to sync them and restart the Case Analysis worker. Do not use shared API keys or put real credentials in example files or Git.
+
+Configure OTX, OpenCTI, and AbuseIPDB under **System Settings → Threat Intelligence**. AbuseIPDB checks public IP addresses only. Create your own API key with AbuseIPDB, then save and test it in the settings page. Do not put API keys in source code or commit them to Git.
 
 ## HTTPS certificates
 

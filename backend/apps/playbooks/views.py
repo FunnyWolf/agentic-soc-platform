@@ -11,6 +11,7 @@ from apps.accounts.permissions import IsBusinessWriterOrReadOnly
 from apps.agentic.services.playbooks import (
     approve_playbook_run,
     create_pending_playbook_run,
+    create_simulated_playbook_run,
     list_playbook_definitions,
     reject_playbook_run,
 )
@@ -65,6 +66,9 @@ class PlaybookViewSet(viewsets.ReadOnlyModelViewSet):
         case_id = request.data.get("case")
         user_input = request.data.get("user_input", "")
         raw_require_approval = request.data.get("require_approval", None)
+        dry_run = request.data.get("dry_run", False)
+        if not isinstance(dry_run, bool):
+            return Response({"dry_run": ["Must be a valid boolean."]}, status=status.HTTP_400_BAD_REQUEST)
         require_approval = (
             bool(raw_require_approval)
             if raw_require_approval is not None
@@ -83,13 +87,21 @@ class PlaybookViewSet(viewsets.ReadOnlyModelViewSet):
 
         try:
             with audit_actor(request.user):
-                playbook = create_pending_playbook_run(
-                    name=name,
-                    case=case,
-                    user=request.user,
-                    user_input=user_input,
-                    require_approval=require_approval,
-                )
+                if dry_run:
+                    playbook = create_simulated_playbook_run(
+                        name=name,
+                        case=case,
+                        user=request.user,
+                        user_input=user_input,
+                    )
+                else:
+                    playbook = create_pending_playbook_run(
+                        name=name,
+                        case=case,
+                        user=request.user,
+                        user_input=user_input,
+                        require_approval=require_approval,
+                    )
         except ValueError:
             logger.info("Invalid playbook run request", exc_info=True)
             return Response({"detail": "Unknown playbook definition."}, status=status.HTTP_400_BAD_REQUEST)
