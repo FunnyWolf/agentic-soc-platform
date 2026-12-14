@@ -19,6 +19,8 @@ from .views import (
     SiemElkTestView,
     SiemSplunkConfigView,
     SiemSplunkTestView,
+    ThreatIntelAbuseIPDBConfigView,
+    ThreatIntelAbuseIPDBTestView,
     ThreatIntelAlienVaultOTXConfigView,
     ThreatIntelAlienVaultOTXTestView,
     ThreatIntelOpenCTIConfigView,
@@ -35,6 +37,8 @@ custom_router = DefaultRouter()
 custom_router.register("variables", CustomVariableViewSet, basename="custom-variable")
 
 urlpatterns = [
+    path("settings/threat-intel/abuseipdb/", ThreatIntelAbuseIPDBConfigView.as_view(), name="threat-intel-abuseipdb-config"),
+    path("settings/threat-intel/abuseipdb/test/", ThreatIntelAbuseIPDBTestView.as_view(), name="threat-intel-abuseipdb-test"),
     path("settings/threat-intel/otx/", ThreatIntelAlienVaultOTXConfigView.as_view(), name="threat-intel-otx-config"),
     path("settings/threat-intel/otx/test/", ThreatIntelAlienVaultOTXTestView.as_view(), name="threat-intel-otx-test"),
     path("settings/threat-intel/opencti/", ThreatIntelOpenCTIConfigView.as_view(), name="threat-intel-opencti-config"),

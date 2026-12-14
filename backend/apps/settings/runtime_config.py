@@ -3,9 +3,10 @@ from functools import lru_cache
 
 @lru_cache(maxsize=1)
 def get_llm_configs():
+    from .env_sync import collect_env_llm_specs
     from .models import LLMProviderConfig
 
-    return [
+    db_configs = [
         {
             "name": provider.name,
             "api_key": provider.api_key,
@@ -15,6 +16,21 @@ def get_llm_configs():
             "tags": provider.tags or [],
         }
         for provider in LLMProviderConfig.objects.filter(enabled=True).order_by("priority", "name", "created_at")
+    ]
+    if db_configs:
+        return db_configs
+
+    return [
+        {
+            "name": item["name"],
+            "api_key": item["api_key"],
+            "base_url": item["base_url"],
+            "model": item["model"],
+            "proxy": item["proxy"],
+            "tags": item["tags"],
+        }
+        for item in collect_env_llm_specs()
+        if item.get("enabled", True)
     ]
 
 
@@ -41,6 +57,18 @@ def get_opencti_config():
         "url": config.url.rstrip("/"),
         "token": config.token,
         "ssl_verify": config.ssl_verify,
+        "proxy": config.proxy,
+    }
+
+
+@lru_cache(maxsize=1)
+def get_abuseipdb_config():
+    from .models import ThreatIntelAbuseIPDBConfig
+
+    config = ThreatIntelAbuseIPDBConfig.get_current()
+    return {
+        "enabled": config.enabled,
+        "api_key": config.api_key,
         "proxy": config.proxy,
     }
 
@@ -128,6 +156,8 @@ def invalidate(group=None):
         get_otx_config.cache_clear()
     if group in {None, "threat_intel", "opencti"}:
         get_opencti_config.cache_clear()
+    if group in {None, "threat_intel", "abuseipdb"}:
+        get_abuseipdb_config.cache_clear()
     if group in {None, "siem", "splunk"}:
         get_splunk_config.cache_clear()
     if group in {None, "siem", "elk"}:

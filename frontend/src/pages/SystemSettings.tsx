@@ -1,5 +1,6 @@
 import {Tabs} from 'antd'
-import {Activity, Bot, DatabaseSearch, FileSearch, Network, Radar, SlidersHorizontal, Tags, UsersRound} from 'lucide-react'
+import {Activity, Bot, DatabaseSearch, FileSearch, Network, Radar, Scale, SlidersHorizontal, Tags, UsersRound} from 'lucide-react'
+import AIQualitySettings from './AIQualitySettings'
 import AuditLogsSettings from './AuditLogsSettings'
 import LDAPSettings from './LDAPSettings'
 import LLMProviderSettings from './LLMProviderSettings'
@@ -19,17 +20,17 @@ export default function SystemSettings() {
         items={[
           {
             key: 'users',
-            label: <IconTabLabel icon={UsersRound}>User Management</IconTabLabel>,
+            label: <IconTabLabel icon={UsersRound}>Quản lý người dùng</IconTabLabel>,
             children: <UserManagement />,
           },
           {
             key: 'llm-providers',
-            label: <IconTabLabel icon={Bot}>LLM Providers</IconTabLabel>,
+            label: <IconTabLabel icon={Bot}>Nhà cung cấp LLM</IconTabLabel>,
             children: <LLMProviderSettings />,
           },
           {
             key: 'threat-intelligence',
-            label: <IconTabLabel icon={Radar}>Threat Intelligence</IconTabLabel>,
+            label: <IconTabLabel icon={Radar}>Tình báo mối đe dọa</IconTabLabel>,
             children: <ThreatIntelligenceSettings />,
           },
           {
@@ -44,22 +45,27 @@ export default function SystemSettings() {
           },
           {
             key: 'runtime',
-            label: <IconTabLabel icon={SlidersHorizontal}>Runtime</IconTabLabel>,
+            label: <IconTabLabel icon={SlidersHorizontal}>Cấu hình Runtime</IconTabLabel>,
             children: <RuntimeSettings />,
           },
           {
             key: 'workers',
-            label: <IconTabLabel icon={Activity}>Workers</IconTabLabel>,
+            label: <IconTabLabel icon={Activity}>Worker hệ thống</IconTabLabel>,
             children: <WorkersSettings />,
           },
           {
+            key: 'ai-quality',
+            label: <IconTabLabel icon={Scale}>Chất lượng AI</IconTabLabel>,
+            children: <AIQualitySettings />,
+          },
+          {
             key: 'tag-preview',
-            label: <IconTabLabel icon={Tags}>Tags</IconTabLabel>,
+            label: <IconTabLabel icon={Tags}>Thẻ</IconTabLabel>,
             children: <TagPreviewSettings />,
           },
           {
             key: 'audit-logs',
-            label: <IconTabLabel icon={FileSearch}>Audit Logs</IconTabLabel>,
+            label: <IconTabLabel icon={FileSearch}>Nhật ký hệ thống</IconTabLabel>,
             children: <AuditLogsSettings />,
           },
         ]}

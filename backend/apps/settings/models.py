@@ -68,6 +68,26 @@ class ThreatIntelOpenCTIConfig(models.Model):
         return instance
 
 
+class ThreatIntelAbuseIPDBConfig(models.Model):
+    singleton_id = models.PositiveSmallIntegerField(default=1, unique=True, editable=False)
+    enabled = models.BooleanField(default=False)
+    api_key = models.TextField(blank=True, default="")
+    proxy = models.CharField(max_length=500, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "setting_ti_abuseipdb_config"
+
+    def __str__(self):
+        return "AbuseIPDB"
+
+    @classmethod
+    def get_current(cls):
+        instance, _ = cls.objects.get_or_create(singleton_id=1)
+        return instance
+
+
 class SiemSplunkConfig(models.Model):
     singleton_id = models.PositiveSmallIntegerField(default=1, unique=True, editable=False)
     host = models.CharField(max_length=255, blank=True, default="")
@@ -113,6 +133,22 @@ class SiemElkConfig(models.Model):
     def get_current(cls):
         instance, _ = cls.objects.get_or_create(singleton_id=1)
         return instance
+
+
+class SiemElkActionCheckpoint(models.Model):
+    host = models.URLField(max_length=500)
+    index_name = models.CharField(max_length=255)
+    last_completed_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "setting_siem_elk_action_checkpoint"
+        constraints = [
+            models.UniqueConstraint(fields=("host", "index_name"), name="elk_checkpoint_host_index_uniq"),
+        ]
+
+    def __str__(self):
+        return self.index_name
 
 
 class LdapConfig(models.Model):

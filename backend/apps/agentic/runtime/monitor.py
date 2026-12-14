@@ -44,6 +44,9 @@ def run_case_analysis_once():
         return False
 
     running_job = start_case_analysis_job(job)
+    if running_job is None:
+        return False
+
     try:
         result = run_case_analysis(
             case=running_job.case,
@@ -53,6 +56,7 @@ def run_case_analysis_once():
         complete_case_analysis_job(
             running_job,
             result_json=result.analysis_record,
+            telemetry=result.telemetry,
         )
     except Exception as exc:
         fail_case_analysis_job(running_job, str(exc))

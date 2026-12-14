@@ -10,6 +10,7 @@ from .models import (
     RuntimeConfig,
     SiemElkConfig,
     SiemSplunkConfig,
+    ThreatIntelAbuseIPDBConfig,
     ThreatIntelAlienVaultOTXConfig,
     ThreatIntelOpenCTIConfig,
 )
@@ -260,6 +261,49 @@ class ThreatIntelAlienVaultOTXConfigSerializer(serializers.ModelSerializer):
             "api_key",
             "api_key_configured",
             "base_url",
+            "proxy",
+            "updated_at",
+        )
+        read_only_fields = ("api_key_configured", "updated_at")
+        extra_kwargs = {
+            "api_key": {"required": True, "allow_blank": False, "trim_whitespace": False},
+            "proxy": {"required": False, "allow_blank": True},
+        }
+
+    def get_api_key_configured(self, obj):
+        return bool(obj.api_key)
+
+    def validate_proxy(self, value):
+        proxy = (value or "").strip()
+        if proxy and not proxy.startswith(("http://", "https://", "socks4://", "socks5://")):
+            raise serializers.ValidationError("Proxy must start with http://, https://, socks4://, or socks5://.")
+        return proxy
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        api_key = attrs.get("api_key")
+        if api_key is None and self.instance is not None:
+            api_key = self.instance.api_key
+        if not str(api_key or "").strip():
+            raise serializers.ValidationError({"api_key": "API key is required."})
+        return attrs
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not self.context.get("reveal_secrets"):
+            data["api_key"] = ""
+        return data
+
+
+class ThreatIntelAbuseIPDBConfigSerializer(serializers.ModelSerializer):
+    api_key_configured = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ThreatIntelAbuseIPDBConfig
+        fields = (
+            "enabled",
+            "api_key",
+            "api_key_configured",
             "proxy",
             "updated_at",
         )

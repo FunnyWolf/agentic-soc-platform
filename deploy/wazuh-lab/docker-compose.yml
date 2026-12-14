@@ -1,0 +1,118 @@
+# Wazuh Lab Environment for Agentic SOC Platform
+# Single-node Wazuh Manager + Indexer + Dashboard
+services:
+  wazuh-certs-generator:
+    image: wazuh/wazuh-certs-generator:0.0.2
+    profiles:
+      - setup
+    volumes:
+      - wazuh_certs:/certificates
+      - ./config/certs.yml:/config/certs.yml:ro
+
+  wazuh-certs-permissions:
+    image: busybox:latest
+    profiles:
+      - setup
+    command:
+      - sh
+      - -c
+      - chown 1000:1000 /certificates && chmod 750 /certificates
+    volumes:
+      - wazuh_certs:/certificates
+
+  wazuh.manager:
+    image: wazuh/wazuh-manager:4.9.2
+    hostname: wazuh.manager
+    container_name: wazuh-manager
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1514:1514/udp"
+      - "127.0.0.1:1515:1515"
+      - "127.0.0.1:514:514/udp"
+      - "127.0.0.1:55000:55000"
+    environment:
+      INDEXER_URL: https://wazuh.indexer:9200
+      INDEXER_USERNAME: admin
+      INDEXER_PASSWORD: SecretPassword
+      FILEBEAT_SSL_VERIFICATION_MODE: full
+      SSL_CERTIFICATE_AUTHORITIES: /etc/ssl/root-ca.pem
+      SSL_CERTIFICATE: /etc/ssl/wazuh.manager.pem
+      SSL_KEY: /etc/ssl/wazuh.manager-key.pem
+      API_USERNAME: wazuh-wui
+      API_PASSWORD: SecretPassword123!
+      ASP_WEBHOOK_URL: ${ASP_WEBHOOK_URL:-http://asp-web:8000/api/webhook/wazuh/?direct=true}
+      WEBHOOK_SHARED_SECRET: ${WEBHOOK_SHARED_SECRET:?Set WEBHOOK_SHARED_SECRET in deploy/asp-compose/.env}
+    volumes:
+      - wazuh_manager_data:/var/ossec/data
+      - wazuh_manager_etc:/var/ossec/etc
+      - wazuh_certs:/etc/ssl:ro
+      - ./custom-asp.py:/opt/asp/custom-asp.py:ro
+    networks:
+      - soc-lab-net
+      - asp-app-net
+
+  wazuh.indexer:
+    image: wazuh/wazuh-indexer:4.9.2
+    hostname: wazuh.indexer
+    container_name: wazuh-indexer
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9200:9200"
+    environment:
+      - "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m -XX:MaxDirectMemorySize=512m"
+      - bootstrap.memory_lock=true
+      - discovery.type=single-node
+      - network.host=0.0.0.0
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - wazuh_indexer_data:/var/lib/wazuh-indexer
+      - wazuh_certs:/usr/share/wazuh-indexer/certs:ro
+      - ./config/wazuh.indexer.yml:/usr/share/wazuh-indexer/opensearch.yml:ro
+      - ./config/internal_users.yml:/usr/share/wazuh-indexer/opensearch-security/internal_users.yml:ro
+    networks:
+      - soc-lab-net
+
+  wazuh.dashboard:
+    image: wazuh/wazuh-dashboard:4.9.2
+    hostname: wazuh.dashboard
+    container_name: wazuh-dashboard
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8444:5601"
+    environment:
+      - INDEXER_URL=https://wazuh.indexer:9200
+      - INDEXER_USERNAME=admin
+      - INDEXER_PASSWORD=SecretPassword
+      - WAZUH_API_URL=https://wazuh.manager:55000
+      - DASHBOARD_USERNAME=kibanaserver
+      - DASHBOARD_PASSWORD=kibanaserver
+      - API_USERNAME=wazuh-wui
+      - API_PASSWORD=SecretPassword123!
+    networks:
+      - soc-lab-net
+    depends_on:
+      - wazuh.indexer
+      - wazuh.manager
+    volumes:
+      - wazuh_certs:/usr/share/wazuh-dashboard/certs:ro
+      - ./config/opensearch_dashboards.yml:/usr/share/wazuh-dashboard/config/opensearch_dashboards.yml:ro
+
+volumes:
+  wazuh_certs:
+  wazuh_manager_data:
+  wazuh_manager_etc:
+  wazuh_indexer_data:
+
+networks:
+  soc-lab-net:
+    driver: bridge
+  asp-app-net:
+    external: true
+    name: asp-compose_default
+
